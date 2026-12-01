@@ -40,6 +40,7 @@ jobs:
           BREVO_SMTP_PASS: ${{ secrets.BREVO_SMTP_PASS }}
           CF_PROXY_WORKER_URL: ${{ secrets.CF_PROXY_WORKER_URL }}
           CF_PROXY_TOKEN: ${{ secrets.CF_PROXY_TOKEN }}
+          ALERT_EMAIL_TO: ${{ secrets.ALERT_EMAIL_TO }}
         run: node fetch_calendars.js
 
       - name: Commit cache file

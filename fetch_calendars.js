@@ -76,11 +76,15 @@ const GENERATE_LIBRARY_PAGES = true;
 // Alert email: sent when a library returns 0 fresh events for this many
 // consecutive runs (i.e. has been silently relying on cached events), and
 // re-sent every ALERT_REPEAT_DAYS if still silent. Needs BREVO_SMTP_USER /
-// BREVO_SMTP_PASS set as env vars (GitHub secrets in CI) — silently skipped
-// if they're not set, so local runs without credentials still work fine.
+// BREVO_SMTP_PASS / ALERT_EMAIL_TO set as env vars (GitHub secrets in CI) —
+// silently skipped if they're not set, so local runs without credentials
+// still work fine. ALERT_EMAIL_TO is a personal address, not a secret
+// Brevo needs, but it's kept out of source the same way — hardcoding it
+// here previously tripped this machine's privacy-guard plugin on every
+// Bash command touching this file (Dec 2026).
 const ALERT_SILENT_THRESHOLD = 3;
 const ALERT_REPEAT_DAYS      = 7;
-const ALERT_EMAIL_TO         = 'davidrsadowsky@gmail.com';
+const ALERT_EMAIL_TO         = process.env.ALERT_EMAIL_TO;
 const ALERT_EMAIL_FROM       = 'admin@westchesterlibraryevents.com';
 
 const FETCH_HEADERS = {
@@ -194,14 +198,21 @@ function getMonths(n = 3) {
   return result;
 }
 
-/** Format a Date for display in the HTML. */
+/**
+ * Format a Date for display in the HTML.
+ * Deliberately does NOT label "Today"/"Tomorrow" here — this is a static
+ * site regenerated on an unreliable schedule (GitHub Actions cron runs land
+ * anywhere from ~10am to ~3pm ET, hours later than the 7am UTC schedule, and
+ * vary day to day). Baking "Today" in at generation time means it stays
+ * frozen — and wrong — on whatever day the last run happened until the next
+ * one finally catches up (confirmed Dec 2026: an afternoon run's "Today"
+ * label was still showing the next morning). The actual label is added by
+ * client-side JS at page-load time instead (see the inline <script> in
+ * generateHtml), using each day's data-date attribute, so it's always
+ * correct regardless of when the site last regenerated.
+ */
 function formatDate(d) {
-  const isToday    = dateKey(d) === dateKey(today());
-  const isTomorrow = dateKey(d) === dateKey(new Date(today().getFullYear(), today().getMonth(), today().getDate() + 1));
-  const base = `${DAY_NAMES[d.getDay()]}, ${MONTH_NAMES[d.getMonth()]} ${d.getDate()}`;
-  if (isToday)    return `Today — ${base}`;
-  if (isTomorrow) return `Tomorrow — ${base}`;
-  return base;
+  return `${DAY_NAMES[d.getDay()]}, ${MONTH_NAMES[d.getMonth()]} ${d.getDate()}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -2278,6 +2289,26 @@ const filterBtns = document.querySelectorAll('.filter-btn');
 let catMode = 'all';
 const originalPreselect = ${preselect ? JSON.stringify(preselect) : 'null'};
 
+// Label "Today"/"Tomorrow" at page-load time, not generation time — this is
+// a static site regenerated on an unreliable schedule (GitHub Actions cron
+// runs land hours late and vary day to day), so a label baked in server-side
+// would stay stuck on whatever day the last run happened. Computing it fresh
+// here means it's always correct for whoever's actually viewing the page.
+function labelTodayTomorrow() {
+  const fmt = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' });
+  const now = new Date();
+  const todayKey = fmt.format(now);
+  const tomorrowKey = fmt.format(new Date(now.getTime() + 24 * 60 * 60 * 1000));
+  document.querySelectorAll('.day').forEach(day => {
+    const hdr = day.querySelector('.day-hdr');
+    if (!hdr) return;
+    const d = day.dataset.date;
+    const prefix = d === todayKey ? 'Today — ' : d === tomorrowKey ? 'Tomorrow — ' : '';
+    hdr.textContent = prefix + hdr.textContent.replace(/^(Today|Tomorrow) — /, '');
+  });
+}
+labelTodayTomorrow();
+
 function updateDays() {
   document.querySelectorAll('.day').forEach(day => {
     const anyVisible = [...day.querySelectorAll('.event')].some(e => !e.classList.contains('hidden'));
@@ -2478,8 +2509,8 @@ async function sendAlertEmail(silentLibraries) {
 
   const user = process.env.BREVO_SMTP_USER;
   const pass = process.env.BREVO_SMTP_PASS;
-  if (!user || !pass) {
-    console.log(`\n[alert] ${silentLibraries.length} library(ies) silent, but BREVO_SMTP_USER/PASS not set — skipping email.`);
+  if (!user || !pass || !ALERT_EMAIL_TO) {
+    console.log(`\n[alert] ${silentLibraries.length} library(ies) silent, but BREVO_SMTP_USER/BREVO_SMTP_PASS/ALERT_EMAIL_TO not fully set — skipping email.`);
     return;
   }
 
