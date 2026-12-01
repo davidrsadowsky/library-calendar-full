@@ -2,7 +2,13 @@ name: Generate Calendar
 
 on:
   schedule:
-    - cron: '0 7 * * *'
+    # 7:37 UTC (~2:37am ET) — GitHub's own docs warn that round-number
+    # trigger times (especially :00) see the most scheduling delay, since
+    # that's when every repo's cron jobs worldwide pile up at once. Off-hour
+    # minutes like this one dodge most of that congestion (confirmed Dec
+    # 2026: the old 0 7 * * * trigger was landing anywhere from ~10am to
+    # ~3pm ET some days).
+    - cron: '37 7 * * *'
   workflow_dispatch:
 
 permissions:
