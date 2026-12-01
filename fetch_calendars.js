@@ -538,10 +538,12 @@ async function scrapePoundRidge() {
 
 async function scrapeBedfordHills() {
   const base = 'https://www.bedfordhillsfreelibrary.org/events/upcoming';
-  // tid-6=Adults & Seniors, tid-4=Teens
+  // tid-6=Adults & Seniors, tid-4=Teens — Teens was wrongly in the adult
+  // list despite this comment already correctly identifying it (Dec 2026
+  // system-wide audit). Teens count as kids site-wide.
   const [kids, adults] = await Promise.all([
-    scrapeLcListView(base + '?age_groups[3]=3&age_groups[97]=97&age_groups[105]=105', 'bedford_hills', { category: 'kids' }),
-    scrapeLcListView(base + '?age_groups[6]=6&age_groups[4]=4', 'bedford_hills', { category: 'adult' }),
+    scrapeLcListView(base + '?age_groups[3]=3&age_groups[97]=97&age_groups[105]=105&age_groups[4]=4', 'bedford_hills', { category: 'kids' }),
+    scrapeLcListView(base + '?age_groups[6]=6', 'bedford_hills', { category: 'adult' }),
   ]);
   return [...kids, ...adults];
 }
@@ -590,27 +592,33 @@ async function scrapeMountPleasantValhalla() {
 
 async function scrapeBronxville() {
   const base = 'https://bronxvillepl.librarycalendar.com/events/list';
+  // tid-152=Tweens/Teens, tid-196=Teens — both wrongly in the adult list
+  // (Dec 2026 system-wide audit). Teens count as kids site-wide.
   const [kids, adults] = await Promise.all([
-    scrapeLcListView(base + '?age_groups[213]=213&age_groups[148]=148&age_groups[153]=153&age_groups[195]=195', 'bronxville', { category: 'kids' }),
-    scrapeLcListView(base + '?age_groups[4]=4&age_groups[152]=152&age_groups[196]=196', 'bronxville', { category: 'adult' }),
+    scrapeLcListView(base + '?age_groups[213]=213&age_groups[148]=148&age_groups[153]=153&age_groups[195]=195&age_groups[152]=152&age_groups[196]=196', 'bronxville', { category: 'kids' }),
+    scrapeLcListView(base + '?age_groups[4]=4', 'bronxville', { category: 'adult' }),
   ]);
   return [...kids, ...adults];
 }
 
 async function scrapeHendrickHudson() {
   const base = 'https://hendrickhudson.librarycalendar.com/events/list';
+  // tid-3=Teens — wrongly in the adult list (Dec 2026 system-wide audit).
+  // Teens count as kids site-wide.
   const [kids, adults] = await Promise.all([
-    scrapeLcListView(base + '?age_groups[1]=1&age_groups[2]=2', 'hendrick_hudson', { category: 'kids' }),
-    scrapeLcListView(base + '?age_groups[3]=3&age_groups[4]=4', 'hendrick_hudson', { category: 'adult' }),
+    scrapeLcListView(base + '?age_groups[1]=1&age_groups[2]=2&age_groups[3]=3', 'hendrick_hudson', { category: 'kids' }),
+    scrapeLcListView(base + '?age_groups[4]=4', 'hendrick_hudson', { category: 'adult' }),
   ]);
   return [...kids, ...adults];
 }
 
 async function scrapeOssining() {
   const base = 'https://ossining.librarycalendar.com/events/list';
+  // tid-77=Teens — wrongly in the adult list (Dec 2026 system-wide audit).
+  // Teens count as kids site-wide.
   const [kids, adults] = await Promise.all([
-    scrapeLcListView(base + '?age_groups[75]=75&age_groups[76]=76', 'ossining', { category: 'kids' }),
-    scrapeLcListView(base + '?age_groups[77]=77&age_groups[78]=78', 'ossining', { category: 'adult' }),
+    scrapeLcListView(base + '?age_groups[75]=75&age_groups[76]=76&age_groups[77]=77', 'ossining', { category: 'kids' }),
+    scrapeLcListView(base + '?age_groups[78]=78', 'ossining', { category: 'adult' }),
   ]);
   return [...kids, ...adults];
 }
@@ -626,36 +634,49 @@ async function scrapeWarner() {
 
 async function scrapeYorktown() {
   const base = 'https://yorktown.librarycalendar.com/events/list';
+  // tid-3=Teens — wrongly in the adult list (Dec 2026 system-wide audit).
+  // Teens count as kids site-wide.
   const [kids, adults] = await Promise.all([
-    scrapeLcListView(base + '?age_groups[2]=2', 'yorktown', { category: 'kids' }),
-    scrapeLcListView(base + '?age_groups[3]=3&age_groups[4]=4', 'yorktown', { category: 'adult' }),
+    scrapeLcListView(base + '?age_groups[2]=2&age_groups[3]=3', 'yorktown', { category: 'kids' }),
+    scrapeLcListView(base + '?age_groups[4]=4', 'yorktown', { category: 'adult' }),
   ]);
   return [...kids, ...adults];
 }
 
 async function scrapeCroton() {
   const base = 'https://www.crotonfreelibrary.org/events/upcoming';
+  // age_groups[35] is "Teens" on Croton's own filter UI — was wrongly in the
+  // adult list (confirmed Dec 2026 via "LEGO Club," labeled "age 8-18" on
+  // its own event page, which only surfaced via this mislabeled ID since
+  // the kids list has no teen bucket at all). Teens count as kids site-wide.
   const [kids, adults] = await Promise.all([
-    scrapeLcListView(base + '?age_groups[34]=34&age_groups[93]=93&age_groups[94]=94&age_groups[95]=95', 'croton', { category: 'kids' }),
-    scrapeLcListView(base + '?age_groups[35]=35&age_groups[36]=36&age_groups[97]=97', 'croton', { category: 'adult' }),
+    scrapeLcListView(base + '?age_groups[34]=34&age_groups[93]=93&age_groups[94]=94&age_groups[95]=95&age_groups[35]=35', 'croton', { category: 'kids' }),
+    scrapeLcListView(base + '?age_groups[36]=36&age_groups[97]=97', 'croton', { category: 'adult' }),
   ]);
   return [...kids, ...adults];
 }
 
 async function scrapeScarsdale() {
   const base = 'https://www.scarsdalelibrary.org/events/upcoming';
+  // tid-22=Teens — wrongly in the adult list (Dec 2026 system-wide audit).
+  // Teens count as kids site-wide.
   const [kids, adults] = await Promise.all([
-    scrapeLcListView(base + '?age_groups[556]=556', 'scarsdale', { category: 'kids' }),
-    scrapeLcListView(base + '?age_groups[22]=22&age_groups[23]=23&age_groups[96]=96', 'scarsdale', { category: 'adult' }),
+    scrapeLcListView(base + '?age_groups[556]=556&age_groups[22]=22', 'scarsdale', { category: 'kids' }),
+    scrapeLcListView(base + '?age_groups[23]=23&age_groups[96]=96', 'scarsdale', { category: 'adult' }),
   ]);
   return [...kids, ...adults];
 }
 
+// age_groups[39] is "Teens" on New Rochelle's own filter UI — was wrongly in
+// the adult list (same mistake found on Croton, Dec 2026). Teens count as
+// kids site-wide. ID 41 "All Ages" correctly stays adult-side; the dedup
+// merge in applyCache() still catches a genuine both-audience tag if one
+// ever exists independent of this fix.
 async function scrapeNewRochelleMain() {
   const base = 'https://newrochelle.librarycalendar.com/events/list';
   const [kids, adults] = await Promise.all([
-    scrapeLcListView(base + '?age_groups[37]=37&age_groups[38]=38&age_groups[177]=177', 'new_rochelle_main', { category: 'kids', branchFilter: 'Main Library' }, 8),
-    scrapeLcListView(base + '?age_groups[39]=39&age_groups[40]=40&age_groups[41]=41', 'new_rochelle_main', { category: 'adult', branchFilter: 'Main Library' }, 8),
+    scrapeLcListView(base + '?age_groups[37]=37&age_groups[38]=38&age_groups[177]=177&age_groups[39]=39', 'new_rochelle_main', { category: 'kids', branchFilter: 'Main Library' }, 8),
+    scrapeLcListView(base + '?age_groups[40]=40&age_groups[41]=41', 'new_rochelle_main', { category: 'adult', branchFilter: 'Main Library' }, 8),
   ]);
   return [...kids, ...adults];
 }
@@ -663,17 +684,19 @@ async function scrapeNewRochelleMain() {
 async function scrapeNewRochelleHuguenot() {
   const base = 'https://newrochelle.librarycalendar.com/events/list';
   const [kids, adults] = await Promise.all([
-    scrapeLcListView(base + '?age_groups[37]=37&age_groups[38]=38&age_groups[177]=177', 'new_rochelle_huguenot', { category: 'kids', branchFilter: 'Huguenot' }, 8),
-    scrapeLcListView(base + '?age_groups[39]=39&age_groups[40]=40&age_groups[41]=41', 'new_rochelle_huguenot', { category: 'adult', branchFilter: 'Huguenot' }, 8),
+    scrapeLcListView(base + '?age_groups[37]=37&age_groups[38]=38&age_groups[177]=177&age_groups[39]=39', 'new_rochelle_huguenot', { category: 'kids', branchFilter: 'Huguenot' }, 8),
+    scrapeLcListView(base + '?age_groups[40]=40&age_groups[41]=41', 'new_rochelle_huguenot', { category: 'adult', branchFilter: 'Huguenot' }, 8),
   ]);
   return [...kids, ...adults];
 }
 
+// tid-4=Teens on ypl.org — wrongly in the adult list for all three Yonkers
+// branches (Dec 2026 system-wide audit). Teens count as kids site-wide.
 async function scrapeYonkersRiverfront() {
   const base = 'https://www.ypl.org/events/list';
   const [kids, adults] = await Promise.all([
-    scrapeLcListView(base + '?age_groups[178]=178&age_groups[179]=179', 'yonkers_riverfront', { category: 'kids', branchFilter: 'Riverfront' }, 8),
-    scrapeLcListView(base + '?age_groups[4]=4&age_groups[5]=5&age_groups[183]=183&age_groups[6]=6', 'yonkers_riverfront', { category: 'adult', branchFilter: 'Riverfront' }, 8),
+    scrapeLcListView(base + '?age_groups[178]=178&age_groups[179]=179&age_groups[4]=4', 'yonkers_riverfront', { category: 'kids', branchFilter: 'Riverfront' }, 8),
+    scrapeLcListView(base + '?age_groups[5]=5&age_groups[183]=183&age_groups[6]=6', 'yonkers_riverfront', { category: 'adult', branchFilter: 'Riverfront' }, 8),
   ]);
   return [...kids, ...adults];
 }
@@ -681,8 +704,8 @@ async function scrapeYonkersRiverfront() {
 async function scrapeYonkersWill() {
   const base = 'https://www.ypl.org/events/list';
   const [kids, adults] = await Promise.all([
-    scrapeLcListView(base + '?age_groups[178]=178&age_groups[179]=179', 'yonkers_will', { category: 'kids', branchFilter: 'Will Library' }, 8),
-    scrapeLcListView(base + '?age_groups[4]=4&age_groups[5]=5&age_groups[183]=183&age_groups[6]=6', 'yonkers_will', { category: 'adult', branchFilter: 'Will Library' }, 8),
+    scrapeLcListView(base + '?age_groups[178]=178&age_groups[179]=179&age_groups[4]=4', 'yonkers_will', { category: 'kids', branchFilter: 'Will Library' }, 8),
+    scrapeLcListView(base + '?age_groups[5]=5&age_groups[183]=183&age_groups[6]=6', 'yonkers_will', { category: 'adult', branchFilter: 'Will Library' }, 8),
   ]);
   return [...kids, ...adults];
 }
@@ -690,8 +713,8 @@ async function scrapeYonkersWill() {
 async function scrapeYonkersCrestwood() {
   const base = 'https://www.ypl.org/events/list';
   const [kids, adults] = await Promise.all([
-    scrapeLcListView(base + '?age_groups[178]=178&age_groups[179]=179', 'yonkers_crestwood', { category: 'kids', branchFilter: 'Crestwood' }, 8),
-    scrapeLcListView(base + '?age_groups[4]=4&age_groups[5]=5&age_groups[183]=183&age_groups[6]=6', 'yonkers_crestwood', { category: 'adult', branchFilter: 'Crestwood' }, 8),
+    scrapeLcListView(base + '?age_groups[178]=178&age_groups[179]=179&age_groups[4]=4', 'yonkers_crestwood', { category: 'kids', branchFilter: 'Crestwood' }, 8),
+    scrapeLcListView(base + '?age_groups[5]=5&age_groups[183]=183&age_groups[6]=6', 'yonkers_crestwood', { category: 'adult', branchFilter: 'Crestwood' }, 8),
   ]);
   return [...kids, ...adults];
 }
