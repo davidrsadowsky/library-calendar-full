@@ -450,6 +450,33 @@ function parseLcCalendar(html, libraryKey, options = {}) {
 
 // Fetch the list/upcoming view, paginating up to maxPages pages.
 // Stops early when a page yields no events within the 3-month window.
+// The /events/list view (used above) shows events "starting from right
+// now," not "starting from today" — any event whose end time has already
+// passed is silently absent from the response, not just filtered by us.
+// Found via Pound Ridge (Dec 2026): a scrape at 1:30pm ET got only 3 of that
+// day's 6 real events, missing every one that had already ended by then.
+// Harmless for future days (nothing on them has "happened" yet), but it
+// means today's early events depend on how early the scrape happens to run.
+// The site's day-view feed (/events/feed/html?current_date=YYYY-MM-DD)
+// returns a date's *complete* schedule regardless of current time, and
+// accepts the same age_groups filter params — used here as a one-request
+// supplement, only for today, merged into whatever the list view already
+// found. Not used for every day on purpose: that would mean one extra
+// request per day in the ~90-day window per library, multiplied across
+// ~15 libraries on this shared platform — needless volume (and WAF risk)
+// when only today can ever actually be incomplete this way.
+async function fetchTodaysCompleteEvents(baseUrl, libraryKey, options) {
+  const urlObj = new URL(baseUrl);
+  const params = new URLSearchParams(urlObj.search);
+  params.set('_wrapper_format', 'lc_calendar_feed');
+  params.set('current_date', dateKey(today()));
+  params.set('ongoing_events', 'hide');
+  const feedUrl = `${urlObj.origin}/events/feed/html?${params.toString()}`;
+  const html = await fetchHtml(feedUrl);
+  if (!html) return [];
+  return parseLcCalendar(html, libraryKey, options).events;
+}
+
 async function scrapeLcListView(baseUrl, libraryKey, options = {}, maxPages = 3) {
   const cutoffDate = new Date(today().getFullYear(), today().getMonth() + 3, 1);
   const allEvents  = [];
@@ -470,6 +497,22 @@ async function scrapeLcListView(baseUrl, libraryKey, options = {}, maxPages = 3)
     if (rawCount === 0) break;
     if (rawDates.length > 0 && rawDates.every(d => d >= cutoffDate)) break;
     await sleep(400);
+  }
+
+  // Dedupe by URL, not the formatted time string — the list view and the
+  // day-feed render the same event's time range with slightly different
+  // punctuation ("-" vs "–"), but both link to the same canonical event
+  // page, so the URL is the one stable identity shared across view modes.
+  const todayKeyStr = dateKey(today());
+  const seenToday = new Set(
+    allEvents.filter(e => dateKey(e.date) === todayKeyStr).map(e => e.url)
+  );
+  const todaysComplete = await fetchTodaysCompleteEvents(baseUrl, libraryKey, options);
+  for (const ev of todaysComplete) {
+    if (dateKey(ev.date) !== todayKeyStr) continue; // safety: this feed should only ever return today's date
+    if (seenToday.has(ev.url)) continue;
+    seenToday.add(ev.url);
+    allEvents.push(ev);
   }
 
   return allEvents;
@@ -2564,7 +2607,36 @@ async function main() {
   const todayKey = dateKey(cutoffToday);
   const silentLibraries = [];
 
+  // Libraries that split their scrape into separate "kids" and "adult"
+  // calls (most of them, via Promise.all) can double-count a single event
+  // that's tagged with age-group IDs spanning both filters — it gets fetched
+  // once per call, each tagging it with a different category. Found via
+  // Croton (Dec 2026): "LEGO Club" tagged with both kids- and adult-range
+  // age-group IDs, returned by both the kids and adult requests. Rather
+  // than arbitrarily keeping one copy and silently hiding the event from
+  // the category it lost, merge true duplicates (same library, same event
+  // URL, same date) into the existing 'both' category, which the site's
+  // own filter logic already treats as matching either audience.
+  function dedupeAcrossCategories(evs) {
+    const seen = new Map(); // key -> event object (kept in evs, mutated in place)
+    const result = [];
+    for (const ev of evs) {
+      if (!ev.url) { result.push(ev); continue; }
+      const key = `${ev.url}|${dateKey(ev.date)}`;
+      const existing = seen.get(key);
+      if (!existing) {
+        seen.set(key, ev);
+        result.push(ev);
+      } else if (existing.category !== ev.category) {
+        existing.category = 'both';
+      }
+      // same url+date+category: a true exact duplicate, just dropped.
+    }
+    return result;
+  }
+
   function applyCache(name, evs) {
+    evs = dedupeAcrossCategories(evs);
     const h = health[name] || { silentDays: 0, lastAlertDay: null };
     if (evs.length > 0) {
       cache[name] = evs.map(e => ({ ...e, date: e.date.toISOString() }));
