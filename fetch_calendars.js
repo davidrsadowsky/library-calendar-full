@@ -1181,66 +1181,13 @@ async function scrapeBriarcliff() {
   return events;
 }
 
-async function scrapeDobbsFerry() {
-  // Use the list view (/events/?mo=M&yr=Y) which includes full start–end times in .le-temps
-  const cutoff = today();
-  const events = [];
-  const seen   = new Set();
-
-  function parseDFDate(raw, fetchYear, fetchMonth) {
-    // ".la-date" text is like "Monday, June 1" — strip weekday prefix.
-    // Pick the year that puts the date closest to the month page being fetched
-    // (never rolls a just-passed date a year into the future).
-    const text = raw.replace(/^[A-Za-z]+,\s*/, '').replace(/\s+/g, ' ').trim();
-    const anchor = new Date(fetchYear, fetchMonth - 1, 15).getTime();
-    let best = null;
-    for (const y of [fetchYear - 1, fetchYear, fetchYear + 1]) {
-      const d = parseDateStr(text + ', ' + y);
-      if (d && (best === null || Math.abs(d.getTime() - anchor) < Math.abs(best.getTime() - anchor))) best = d;
-    }
-    return best && best >= cutoff ? best : null;
-  }
-
-  const now = new Date();
-  const months3 = [];
-  for (let i = 0; i < 3; i++) {
-    const d = new Date(now.getFullYear(), now.getMonth() + i, 1);
-    months3.push({ mo: d.getMonth() + 1, yr: d.getFullYear() });
-  }
-
-  for (const { mo, yr: y } of months3) {
-    const html = await fetchHtml(`https://dobbsferrylibrary.org/events/?mo=${mo}&yr=${y}`);
-    if (!html) continue;
-    const $ = cheerio.load(html);
-
-    $('.event-list-post').each((_, post) => {
-      const title = $(post).find('.le-title a').first().text().trim();
-      const href  = $(post).find('.le-title a').first().attr('href') || '';
-      if (!title || title.length < 3) return;
-
-      const dateRaw   = $(post).find('.la-date').first().text().trim();
-      const eventDate = parseDFDate(dateRaw, y, mo);
-      if (!eventDate) return;
-
-      const key = `${title}|${dateKey(eventDate)}`;
-      if (seen.has(key)) return;
-      seen.add(key);
-
-      let timeStr = $(post).find('.le-temps').first().text().trim();
-      if (/all.?day/i.test(timeStr)) timeStr = 'All day';
-
-      const t = title.toLowerCase();
-      let category = 'adult';
-      if (/child|kid|preschool|famil|baby|toddler|school.age|storytime|story.time|puppet|lego|chess|pok[eé]|youth|teen|tween/.test(t)) category = 'kids';
-      else if (/adult|senior|book.club|book.group|genealog|citizenship|computer|quilting|mah.jongg|film|writ|poetry/.test(t)) category = 'adult';
-      category = widenIfAllAges(category, $(post).find('.event-text').first().text());
-
-      events.push({ date: eventDate, time: timeStr, title, url: href, library: 'dobbs_ferry', category });
-    });
-    await sleep(400);
-  }
-  return events;
-}
+// Migrated from WordPress/Events Manager to LibCal at some point before
+// Dec 2026 (found via a user report: the old /events/ page still loads but
+// has been empty for days, while the site's own nav now links "All
+// Programs" straight to a dobbsferrylibrary.libcal.com calendar — same
+// migration pattern as Mount Kisco's CalendarWiz→LibCal move). c=-1 (all
+// calendars) works directly, no need for a specific numeric calendar ID.
+async function scrapeDobbsFerry() { return scrapeLibCalAjax('dobbsferrylibrary', -1, 'dobbs_ferry'); }
 
 
 // --- 7. White Plains (Communico JSON API — plain fetch, no browser)
