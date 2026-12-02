@@ -1475,11 +1475,15 @@ async function scrapeHarrisonBranch(branchCategory, libraryKey) {
   const endDate = new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10) + 'T00:00:00-04:00';
   const url     = `https://www.harrisonpl.org/asdk_asdiou/wp-content/themes/hpl-2016/api/v3/libcal/events?start=${encodeURIComponent(start)}&end=${encodeURIComponent(endDate)}`;
 
+  // Went behind a Cloudflare bot-challenge at some point before Dec 2026
+  // (plain fetch() got a 403 "Just a moment..." page). This was using a raw
+  // fetch() instead of fetchHtml(), so it never got the got-scraping
+  // fallback that already exists for exactly this — confirmed got-scraping
+  // clears this specific challenge directly.
   let data;
   try {
-    const r = await fetch(url, { headers: FETCH_HEADERS, signal: AbortSignal.timeout(20_000) });
-    if (!r.ok) return events;
-    const text = await r.text();
+    const text = await fetchHtml(url);
+    if (!text) return events;
     const json = text.replace(/^\)\]\}',?\s*/, '');
     data = JSON.parse(json);
   } catch (e) {
