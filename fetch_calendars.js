@@ -1538,14 +1538,35 @@ async function scrapeHarrisonBranch(branchCategory, libraryKey) {
 async function scrapeHarrisonHalperin() { return scrapeHarrisonBranch('DOWNTOWN HARRISON', 'harrison_halperin'); }
 
 // West Harrison branch is closed INDEFINITELY (confirmed directly by the
-// user, Dec 2026) with zero real events — not a temporary closure with
-// programming resuming on some future date. LibCal's "WEST HARRISON"
-// category / "West Harrison Branch" location tags on ~50 events are stale
-// metadata left over in the location dropdown, not a reliable signal —
-// every one of those events is actually held at the main (Halperin)
-// branch. Do not reintroduce branch-filtering here without confirming the
-// branch has actually reopened first.
-async function scrapeHarrisonWest() { return []; }
+// user, Dec 2026). LibCal's "WEST HARRISON" category tag is stale while
+// the branch sits unstaffed — every currently-tagged event is actually at
+// Halperin, confirmed directly. Self-healing instead of a hardcoded block:
+// check the branch's own page for its literal closure notice (the one
+// genuinely reliable signal here, since it's actively maintained either
+// way — closed or open) and return nothing while it's there. The moment
+// it's gone, attempt the exact same branch-filtered scrape Halperin uses —
+// once the branch is actually staffed again, the library should maintain
+// the "WEST HARRISON" tag correctly again too, the same reason Halperin's
+// tag is trustworthy now. Also emails a heads-up on that transition so a
+// human double-checks rather than silently trusting it forever unverified.
+async function scrapeHarrisonWest() {
+  const html = await fetchHtml('https://www.harrisonpl.org/events/west-harrison');
+  if (!html) return []; // couldn't check this run — safest to show nothing, not guess
+  const stillClosed = /west harrison branch is[\s\S]{0,40}closed/i.test(html);
+  if (stillClosed) return [];
+
+  console.log('\n[alert] West Harrison closure notice no longer found on their page — may have reopened. Attempting to scrape it now.');
+  await sendEmail(
+    'Westchester Library Events: West Harrison branch may have reopened',
+    `The closure notice on Harrison's own West Harrison page (https://www.harrisonpl.org/events/west-harrison) ` +
+    `no longer appears to be there, so tonight's run just attempted to scrape it again (branch-filtered by the ` +
+    `"WEST HARRISON" LibCal category tag, same mechanism as Halperin). Check https://westchesterlibraryevents.com ` +
+    `and the library's own site to confirm whatever shows up is actually correct — this tag was stale and wrong ` +
+    `while the branch was closed, so don't assume it's automatically trustworthy just because it found something.`,
+    'West Harrison possible reopening notice'
+  );
+  return scrapeHarrisonBranch('WEST HARRISON', 'harrison_west');
+}
 
 
 // --- 10. Field Library (Peekskill) — Tribe Events REST API
@@ -2587,33 +2608,6 @@ async function sendAlertEmail(silentLibraries) {
   );
 }
 
-// West Harrison branch has been closed indefinitely since before Dec 2026
-// (confirmed directly by the user) — scrapeHarrisonWest() is hardcoded to
-// return [] rather than trusting LibCal's category/location tags, which
-// were directly verified to be stale/wrong for this branch (see memory).
-// That means nothing will ever detect a reopening on its own. This checks
-// for the literal closure notice text on the branch's own page each run —
-// a genuinely reliable signal, unlike the event-tagging data — and emails
-// a heads-up the moment it disappears, so re-enabling branch filtering
-// happens after a fresh manual check, not by blindly trusting the same
-// tags that were already proven wrong.
-async function checkHarrisonWestReopened() {
-  const html = await fetchHtml('https://www.harrisonpl.org/events/west-harrison');
-  if (!html) return; // couldn't check this run — stay silent, try again next time
-  const stillClosed = /west harrison branch is[\s\S]{0,40}closed/i.test(html);
-  if (stillClosed) return;
-
-  console.log('\n[alert] West Harrison closure notice no longer found on their page — may have reopened.');
-  await sendEmail(
-    'Westchester Library Events: West Harrison branch may have reopened',
-    `The closure notice on Harrison's own West Harrison page (https://www.harrisonpl.org/events/west-harrison) ` +
-    `no longer appears to be there. scrapeHarrisonWest() in fetch_calendars.js is hardcoded to always return no ` +
-    `events, since LibCal's own category/location tags for this branch were confirmed stale and unreliable. ` +
-    `Before re-enabling branch filtering, manually verify what's actually scheduled there — do not just trust ` +
-    `the API's branch/category tags again without checking.`,
-    'West Harrison possible reopening notice'
-  );
-}
 
 async function main() {
   const months    = getMonths(3);
@@ -2765,7 +2759,6 @@ async function main() {
   fs.writeFileSync(CACHE_PATH, JSON.stringify(cache), 'utf8');
   fs.writeFileSync(HEALTH_PATH, JSON.stringify(health), 'utf8');
   await sendAlertEmail(silentLibraries);
-  await checkHarrisonWestReopened();
 
   console.log(`\nTotal events: ${allEvents.length}`);
 
