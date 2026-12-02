@@ -1,14 +1,13 @@
 name: Generate Calendar
 
 on:
-  schedule:
-    # 7:37 UTC (~2:37am ET) — GitHub's own docs warn that round-number
-    # trigger times (especially :00) see the most scheduling delay, since
-    # that's when every repo's cron jobs worldwide pile up at once. Off-hour
-    # minutes like this one dodge most of that congestion (confirmed Dec
-    # 2026: the old 0 7 * * * trigger was landing anywhere from ~10am to
-    # ~3pm ET some days).
-    - cron: '37 7 * * *'
+  # No schedule: trigger here on purpose — GitHub's own cron scheduler
+  # proved unreliable (runs landing hours late at best, and at least once
+  # not firing at all the day after this schedule was last changed, Dec
+  # 2026). A Cloudflare Worker with its own Cron Trigger (see
+  # cf-cron-trigger/) calls workflow_dispatch below on the same 7:37 UTC
+  # schedule instead — Cloudflare's cron is a more mature, dependable
+  # feature than GitHub Actions' scheduled-event system.
   workflow_dispatch:
 
 permissions:
