@@ -1468,64 +1468,84 @@ async function scrapeArdsley() {
 // --- 9. Harrison Public Library (custom LibCal proxy API)
 // Returns JSONP-wrapped JSON for a date range; branches filtered by category name
 
+// Was hitting harrisonpl.org's own WordPress theme wrapper around LibCal's
+// API, which went behind a Cloudflare Managed Challenge at some point before
+// Dec 2026 — unlike Bedford's/Field's Sucuri blocks, this one held even
+// against the got-scraping and Cloudflare Worker fallbacks in production
+// (Cloudflare almost certainly scores GitHub Actions' known datacenter IPs
+// harshly regardless of request fingerprint). But the URL path itself says
+// "libcal" — Harrison runs on LibCal under the hood, same as Dobbs Ferry,
+// and LibCal exposes its own harrisonpl.libcal.com subdomain directly,
+// completely unprotected by Harrison's own site's Cloudflare layer. Hitting
+// that instead sidesteps the block entirely rather than needing to solve it.
 async function scrapeHarrisonBranch(branchCategory, libraryKey) {
   const cutoff  = today();
   const events  = [];
-  const start   = new Date().toISOString().slice(0, 10) + 'T00:00:00-04:00';
-  const endDate = new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10) + 'T00:00:00-04:00';
-  const url     = `https://www.harrisonpl.org/asdk_asdiou/wp-content/themes/hpl-2016/api/v3/libcal/events?start=${encodeURIComponent(start)}&end=${encodeURIComponent(endDate)}`;
+  const headers = { ...FETCH_HEADERS, 'X-Requested-With': 'XMLHttpRequest' };
 
-  // Went behind a Cloudflare bot-challenge at some point before Dec 2026
-  // (plain fetch() got a 403 "Just a moment..." page). This was using a raw
-  // fetch() instead of fetchHtml(), so it never got the got-scraping
-  // fallback that already exists for exactly this — confirmed got-scraping
-  // clears this specific challenge directly.
-  let data;
-  try {
-    const text = await fetchHtml(url);
-    if (!text) return events;
-    const json = text.replace(/^\)\]\}',?\s*/, '');
-    data = JSON.parse(json);
-  } catch (e) {
-    console.log(`    [error] Harrison ${libraryKey}: ${e.message}`);
-    return events;
+  let page = 1;
+  while (true) {
+    const url = `https://harrisonpl.libcal.com/ajax/calendar/list?c=-1&date=0000-00-00&perpage=100&page=${page}`;
+    let j;
+    try {
+      const text = await fetchHtml(url, 20_000, headers);
+      if (!text) break;
+      j = JSON.parse(text);
+    } catch (e) {
+      console.log(`    [warn] Harrison LibCal ${libraryKey} page ${page}: ${e.message}`);
+      break;
+    }
+    if (!j.results?.length) break;
+
+    for (const e of j.results) {
+      const cats = (e.categories_arr || []).map(c => c.name.trim().toUpperCase());
+      if (!cats.includes(branchCategory)) continue;
+
+      const ymd = String(e.ymd || '');
+      if (ymd.length !== 8) continue;
+      const eventDate = new Date(
+        parseInt(ymd.slice(0, 4)),
+        parseInt(ymd.slice(4, 6)) - 1,
+        parseInt(ymd.slice(6, 8))
+      );
+      if (isNaN(eventDate.getTime()) || eventDate < cutoff) continue;
+
+      const audNames = (e.audiences || []).map(a => a.name.toLowerCase());
+      let category = 'adult'; // no age signal at all defaults to adult, not both
+      const hasKids  = audNames.some(a => /kid|child/.test(a));
+      const hasAdult = audNames.some(a => /adult|young adult/.test(a));
+      if (hasKids && hasAdult) category = 'both';
+      else if (hasKids)        category = 'kids';
+      else if (hasAdult)       category = 'adult';
+      category = widenIfAllAges(category, e.description);
+
+      const timeStr = e.start && e.end ? `${e.start} – ${e.end}` : (e.start || '');
+      const title   = (e.title || '').trim();
+      if (!title) continue;
+
+      events.push({ date: eventDate, time: timeStr, title, url: e.url || '', library: libraryKey, category });
+    }
+
+    const totalPages = Math.ceil((j.total_results || 0) / 100);
+    if (page >= totalPages) break;
+    page++;
+    await sleep(300);
   }
 
-  for (const e of (data.data || [])) {
-    const cats = (e.extendedProps?.categories || []).map(c => c.name.trim().toUpperCase());
-    if (!cats.includes(branchCategory)) continue;
-
-    const eventDate = new Date(e.start.slice(0, 10) + 'T00:00:00');
-    if (isNaN(eventDate.getTime()) || eventDate < cutoff) continue;
-
-    const auds     = (e.extendedProps?.audiences || []).map(a => a.name.toLowerCase());
-    const hasKids  = auds.some(a => /kid|child/.test(a));
-    const hasAdult = auds.some(a => /adult|young adult/.test(a));
-    let category = 'adult'; // no age signal at all defaults to adult, not both
-    if (hasKids && hasAdult) category = 'both';
-    else if (hasKids)        category = 'kids';
-    else if (hasAdult)       category = 'adult';
-    category = widenIfAllAges(category, e.extendedProps?.description);
-
-    const startTime = e.start.slice(11, 16);
-    const endTime   = e.end?.slice(11, 16);
-    const fmt12 = t => {
-      if (!t) return '';
-      const [h, m] = t.split(':').map(Number);
-      const ap = h >= 12 ? 'pm' : 'am';
-      return `${h === 0 ? 12 : h > 12 ? h - 12 : h}:${String(m).padStart(2, '0')}${ap}`;
-    };
-    const timeStr = endTime ? `${fmt12(startTime)} – ${fmt12(endTime)}` : fmt12(startTime);
-    const title   = (e.title || '').trim();
-    if (!title) continue;
-
-    events.push({ date: eventDate, time: timeStr, title, url: e.url || '', library: libraryKey, category });
-  }
   return events;
 }
 
 async function scrapeHarrisonHalperin() { return scrapeHarrisonBranch('DOWNTOWN HARRISON', 'harrison_halperin'); }
-async function scrapeHarrisonWest()     { return scrapeHarrisonBranch('WEST HARRISON',     'harrison_west'); }
+
+// West Harrison branch is closed INDEFINITELY (confirmed directly by the
+// user, Dec 2026) with zero real events — not a temporary closure with
+// programming resuming on some future date. LibCal's "WEST HARRISON"
+// category / "West Harrison Branch" location tags on ~50 events are stale
+// metadata left over in the location dropdown, not a reliable signal —
+// every one of those events is actually held at the main (Halperin)
+// branch. Do not reintroduce branch-filtering here without confirming the
+// branch has actually reopened first.
+async function scrapeHarrisonWest() { return []; }
 
 
 // --- 10. Field Library (Peekskill) — Tribe Events REST API
@@ -2521,13 +2541,11 @@ a { color: #3a86ff; }
 // Silent-library alert email (Brevo SMTP)
 // ---------------------------------------------------------------------------
 
-async function sendAlertEmail(silentLibraries) {
-  if (!silentLibraries.length) return;
-
+async function sendEmail(subject, text, logLabel) {
   const user = process.env.BREVO_SMTP_USER;
   const pass = process.env.BREVO_SMTP_PASS;
   if (!user || !pass || !ALERT_EMAIL_TO) {
-    console.log(`\n[alert] ${silentLibraries.length} library(ies) silent, but BREVO_SMTP_USER/BREVO_SMTP_PASS/ALERT_EMAIL_TO not fully set — skipping email.`);
+    console.log(`\n[alert] ${logLabel}, but BREVO_SMTP_USER/BREVO_SMTP_PASS/ALERT_EMAIL_TO not fully set — skipping email.`);
     return;
   }
 
@@ -2539,6 +2557,22 @@ async function sendAlertEmail(silentLibraries) {
     return;
   }
 
+  try {
+    const transport = nodemailer.createTransport({
+      host: 'smtp-relay.brevo.com',
+      port: 587,
+      auth: { user, pass },
+    });
+    await transport.sendMail({ from: ALERT_EMAIL_FROM, to: ALERT_EMAIL_TO, subject, text });
+    console.log(`\n[alert] Sent email: ${logLabel}`);
+  } catch (e) {
+    console.log(`\n[alert] Failed to send email: ${e.message}`);
+  }
+}
+
+async function sendAlertEmail(silentLibraries) {
+  if (!silentLibraries.length) return;
+
   const lines = silentLibraries.map(l => `- ${l.name}: 0 fresh events for ${l.silentDays} day(s) in a row`);
   const text =
     `The following libraries have returned 0 fresh events for ${ALERT_SILENT_THRESHOLD}+ consecutive runs ` +
@@ -2546,22 +2580,39 @@ async function sendAlertEmail(silentLibraries) {
     `This usually means the library's website changed its layout, moved platforms, or is temporarily down. ` +
     `Check https://westchesterlibraryevents.com and the library's own site to confirm.`;
 
-  try {
-    const transport = nodemailer.createTransport({
-      host: 'smtp-relay.brevo.com',
-      port: 587,
-      auth: { user, pass },
-    });
-    await transport.sendMail({
-      from: ALERT_EMAIL_FROM,
-      to: ALERT_EMAIL_TO,
-      subject: `Westchester Library Events: ${silentLibraries.length} library(ies) silent`,
-      text,
-    });
-    console.log(`\n[alert] Sent silent-library email for: ${silentLibraries.map(l => l.name).join(', ')}`);
-  } catch (e) {
-    console.log(`\n[alert] Failed to send email: ${e.message}`);
-  }
+  await sendEmail(
+    `Westchester Library Events: ${silentLibraries.length} library(ies) silent`,
+    text,
+    `silent-library email for: ${silentLibraries.map(l => l.name).join(', ')}`
+  );
+}
+
+// West Harrison branch has been closed indefinitely since before Dec 2026
+// (confirmed directly by the user) — scrapeHarrisonWest() is hardcoded to
+// return [] rather than trusting LibCal's category/location tags, which
+// were directly verified to be stale/wrong for this branch (see memory).
+// That means nothing will ever detect a reopening on its own. This checks
+// for the literal closure notice text on the branch's own page each run —
+// a genuinely reliable signal, unlike the event-tagging data — and emails
+// a heads-up the moment it disappears, so re-enabling branch filtering
+// happens after a fresh manual check, not by blindly trusting the same
+// tags that were already proven wrong.
+async function checkHarrisonWestReopened() {
+  const html = await fetchHtml('https://www.harrisonpl.org/events/west-harrison');
+  if (!html) return; // couldn't check this run — stay silent, try again next time
+  const stillClosed = /west harrison branch is[\s\S]{0,40}closed/i.test(html);
+  if (stillClosed) return;
+
+  console.log('\n[alert] West Harrison closure notice no longer found on their page — may have reopened.');
+  await sendEmail(
+    'Westchester Library Events: West Harrison branch may have reopened',
+    `The closure notice on Harrison's own West Harrison page (https://www.harrisonpl.org/events/west-harrison) ` +
+    `no longer appears to be there. scrapeHarrisonWest() in fetch_calendars.js is hardcoded to always return no ` +
+    `events, since LibCal's own category/location tags for this branch were confirmed stale and unreliable. ` +
+    `Before re-enabling branch filtering, manually verify what's actually scheduled there — do not just trust ` +
+    `the API's branch/category tags again without checking.`,
+    'West Harrison possible reopening notice'
+  );
 }
 
 async function main() {
@@ -2714,6 +2765,7 @@ async function main() {
   fs.writeFileSync(CACHE_PATH, JSON.stringify(cache), 'utf8');
   fs.writeFileSync(HEALTH_PATH, JSON.stringify(health), 'utf8');
   await sendAlertEmail(silentLibraries);
+  await checkHarrisonWestReopened();
 
   console.log(`\nTotal events: ${allEvents.length}`);
 
