@@ -2168,10 +2168,17 @@ function generateHtml(allEvents, preselect = null, pageMeta = null) {
     ownKey:       null,
     ...pageMeta,
   };
-  // Deduplicate — if same event appears in both kids and adult fetch, mark as 'both'
+  // Deduplicate — if same event appears in both kids and adult fetch, mark as 'both'.
+  // Key on URL, not title: two genuinely different real events (e.g. two
+  // separate same-day appointment slots) can share identical title text
+  // (confirmed via Somers' "Tech Help Appointment" slots, Dec 2026 — this
+  // key used to silently collapse them into one, keeping whichever was
+  // processed first). URL is what actually identifies a distinct real
+  // event throughout this file; fall back to title only when a scraper
+  // doesn't provide one at all.
   const eventMap = new Map();
   for (const e of allEvents) {
-    const key = `${e.library}|${e.title}|${dateKey(e.date)}`;
+    const key = `${e.library}|${dateKey(e.date)}|${e.url || e.title}`;
     if (eventMap.has(key)) {
       const ex = eventMap.get(key);
       if (ex.category !== e.category) ex.category = 'both';
