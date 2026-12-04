@@ -53,6 +53,8 @@ const LIBRARIES = {
   ossining:               { name: 'Ossining Public Library',                 color: '#9d4edd' },
   pelham:                 { name: 'Town of Pelham Public Library',           color: '#ffbe0b' },
   port_chester:           { name: 'Port Chester-Rye Brook Library',          color: '#52b788' },
+  purchase:               { name: 'Purchase Free Library',                   color: '#ef476f' },
+  somers:                 { name: 'Somers Library',                         color: '#06a77d' },
   ruth_keeler:            { name: 'Ruth Keeler Memorial Library (North Salem)', color: '#7209b7' },
   rye:                    { name: 'Rye Free Reading Room',                   color: '#3a0ca3' },
   scarsdale:              { name: 'Scarsdale Public Library',                color: '#4361ee' },
@@ -1818,6 +1820,119 @@ async function scrapeRuthKeeler() {
   return events;
 }
 
+// --- Somers Library (Assabet Interactive calendar, embedded via iframe on
+// the library's own WordPress site at /calendar-of-events/). Server-rendered
+// HTML with explicit category-* classes per event (category-children,
+// category-teen, category-adult, category-older-adults-seniors, etc.) —
+// one of the cleanest, most reliable sources in this project, no bot
+// protection encountered. Month pages are at /calendar/{year}-{month-name}/.
+async function scrapeSomers() {
+  const cutoff  = today();
+  const events  = [];
+  const now     = new Date();
+  const months3 = [];
+  for (let i = 0; i < 3; i++) {
+    const d = new Date(now.getFullYear(), now.getMonth() + i, 1);
+    months3.push({ year: d.getFullYear(), monthName: MONTH_NAMES[d.getMonth()].toLowerCase() });
+  }
+
+  for (const { year, monthName } of months3) {
+    const url  = `https://somerslibrary.assabetinteractive.com/calendar/${year}-${monthName}/`;
+    const html = await fetchHtml(url);
+    if (!html) continue;
+    const $ = cheerio.load(html);
+
+    $('.listing-event').each((_, el) => {
+      const $el = $(el);
+      const classes = $el.attr('class') || '';
+      const cats    = [...classes.matchAll(/category-([a-z0-9-]+)/g)].map(m => m[1]);
+      // Tech help "events" are 1-on-1 appointment-slot bookings, not public
+      // programs — skip them. (Other collapsible multi-slot groups, like
+      // "Read to Jude the Therapy Dog (4 events)", are real public programs
+      // and stay; only this one category is pure scheduling admin.)
+      if (cats.includes('tech-help')) return;
+
+      const link  = $el.find('h3 a').first();
+      // Strip the "-"/"+" expander icon some multi-slot entries have before
+      // their real title (e.g. "- Read to Jude the Therapy Dog (4 events)").
+      const title = link.clone().find('.event-collapsible-expander').remove().end().text().trim();
+      if (!title) return; // e.g. plain "branch-closed" entries with no h3 link
+
+      const dayText = $el.find('.event-day').first().clone().find('.sr-only').remove().end().text().trim();
+      const eventDate = parseDateStr(`${dayText}, ${year}`);
+      if (!eventDate || eventDate < cutoff) return;
+
+      const timeStr = $el.find('.event-time').first().text().trim().replace(/\s+/g, ' ');
+      const href    = link.attr('href') || '';
+
+      const hasKids  = cats.some(c => c === 'children' || c === 'teen');
+      const hasAdult = cats.some(c => c === 'adult' || c === 'older-adults-seniors');
+      let category = 'adult'; // no age signal at all defaults to adult, not both
+      if (hasKids && hasAdult) category = 'both';
+      else if (hasKids)        category = 'kids';
+      else if (hasAdult)       category = 'adult';
+      category = widenIfAllAges(category, $el.find('.event-description-excerpt').first().text());
+
+      events.push({ date: eventDate, time: timeStr, title, url: href, library: 'somers', category });
+    });
+    await sleep(400);
+  }
+  return events;
+}
+
+// --- Purchase Free Library (Squarespace calendar block). ?format=json on
+// the page returns its own data, including an "upcoming" list — this is
+// NOT truncated: checked directly against the real rendered page, which
+// lists every event (past and future, unpaginated, ~36 total currently)
+// and confirmed "upcoming" already matches every future one exactly. This
+// small library just doesn't enter events more than ~2 weeks out at a
+// time, so a single fetch (no pagination needed) is already complete; it
+// naturally picks up more once the library adds them. No structured
+// category/tag data on any event (confirmed by inspection), so category
+// is inferred from title/description keywords like several other scrapers.
+async function scrapePurchase() {
+  const cutoff = today();
+  const events = [];
+  const seen   = new Set();
+
+  const fmtTime = d => d.toLocaleTimeString('en-US', {
+    hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'America/New_York',
+  }).toLowerCase().replace(/\s+/g, '');
+
+  const html = await fetchHtml('https://www.purchasefreelibrary.org/calendar?format=json');
+  if (html) {
+    let j;
+    try { j = JSON.parse(html); } catch (_) { j = null; }
+    const upcoming = j?.upcoming || [];
+
+    for (const e of upcoming) {
+      if (!e.startDate) continue;
+      const start = new Date(e.startDate);
+      if (isNaN(start.getTime())) continue;
+      const eventDate = new Date(start.getFullYear(), start.getMonth(), start.getDate());
+      if (eventDate < cutoff) continue;
+
+      const title = (e.title || '').trim();
+      if (!title) continue;
+      const key = `${title}|${dateKey(eventDate)}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+
+      const end = e.endDate ? new Date(e.endDate) : null;
+      const timeStr = end ? `${fmtTime(start)} – ${fmtTime(end)}` : fmtTime(start);
+
+      const t = title.toLowerCase();
+      let category = 'adult';
+      if (/child|kid|toddler|baby|preschool|storytime|story\s*time|teen|tween|youth|family|families/.test(t)) category = 'kids';
+      const bodyText = e.body ? cheerio.load(e.body).text() : '';
+      category = widenIfAllAges(category, bodyText);
+
+      const eventUrl = e.fullUrl ? `https://www.purchasefreelibrary.org${e.fullUrl}` : '';
+      events.push({ date: eventDate, time: timeStr, title, url: eventUrl, library: 'purchase', category });
+    }
+  }
+  return events;
+}
 
 // --- 13. Port Chester-Rye Brook Library (Upto.com embedded calendar)
 // The website embeds an Upto.com calendar (ID: S0OO). Each monthly page is
@@ -2749,6 +2864,8 @@ async function main() {
     ['Town of Pelham Public Library',   scrapePelham],
     ['Port Chester-Rye Brook Library',  scrapePortChester],
     ['Mount Vernon Public Library',     scrapeMountVernon],
+    ['Purchase Free Library',           scrapePurchase],
+    ['Somers Library',                  scrapeSomers],
   ]) {
     console.log(`Fetching ${name}...`);
     const evs = applyCache(name, await scraper());
