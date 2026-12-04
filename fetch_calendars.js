@@ -1842,28 +1842,27 @@ async function scrapeSomers() {
     if (!html) continue;
     const $ = cheerio.load(html);
 
+    // e.g. "10:30—11:30 AM" — the site elides AM/PM on the start time when
+    // both ends share the same period, leaving it to be inferred by a human
+    // reader. Our shared sort/display logic requires every time to carry
+    // its own AM/PM explicitly, so add it here before it leaves this
+    // scraper (found via a Dec 2026 report: events were both mislabeled
+    // and sorted out of order — e.g. a 10am event showing below an 11am
+    // one — because parseStartMinutes() was matching the END time's AM/PM
+    // as if it belonged to the start).
+    const fixAmPm = raw => raw.replace(
+      /^(\d{1,2}:\d{2})(?!\s*[ap]m)(\s*[-–—]\s*)(\d{1,2}:\d{2}\s*([ap]m))/i,
+      (_, start, sep, endFull, ampm) => `${start} ${ampm.toUpperCase()}${sep}${endFull}`
+    );
+
     $('.listing-event').each((_, el) => {
       const $el = $(el);
       const classes = $el.attr('class') || '';
       const cats    = [...classes.matchAll(/category-([a-z0-9-]+)/g)].map(m => m[1]);
-      // Tech help "events" are 1-on-1 appointment-slot bookings, not public
-      // programs — skip them. (Other collapsible multi-slot groups, like
-      // "Read to Jude the Therapy Dog (4 events)", are real public programs
-      // and stay; only this one category is pure scheduling admin.)
-      if (cats.includes('tech-help')) return;
-
-      const link  = $el.find('h3 a').first();
-      // Strip the "-"/"+" expander icon some multi-slot entries have before
-      // their real title (e.g. "- Read to Jude the Therapy Dog (4 events)").
-      const title = link.clone().find('.event-collapsible-expander').remove().end().text().trim();
-      if (!title) return; // e.g. plain "branch-closed" entries with no h3 link
 
       const dayText = $el.find('.event-day').first().clone().find('.sr-only').remove().end().text().trim();
       const eventDate = parseDateStr(`${dayText}, ${year}`);
       if (!eventDate || eventDate < cutoff) return;
-
-      const timeStr = $el.find('.event-time').first().text().trim().replace(/\s+/g, ' ');
-      const href    = link.attr('href') || '';
 
       const hasKids  = cats.some(c => c === 'children' || c === 'teen');
       const hasAdult = cats.some(c => c === 'adult' || c === 'older-adults-seniors');
@@ -1873,6 +1872,34 @@ async function scrapeSomers() {
       else if (hasAdult)       category = 'adult';
       category = widenIfAllAges(category, $el.find('.event-description-excerpt').first().text());
 
+      // Multi-slot groups (Tech Help Appointment, "Read to Jude the Therapy
+      // Dog (4 events)", etc.) — on the real site, clicking the group
+      // doesn't lead to one bookable page, it reveals these individually-
+      // linked slots instead (confirmed directly, Dec 2026). Emit one real
+      // event per slot, using each slot's own time/title/link, rather than
+      // one grouped entry with the parent card's (non-functional) link.
+      const childEvents = $el.find('.event-collapsible-child-events-event');
+      if (childEvents.length) {
+        childEvents.each((_, childEl) => {
+          const $child = $(childEl);
+          const childLink = $child.find('.event-collapsible-child-events-event-title a').first();
+          const title = childLink.text().trim();
+          if (!title) return;
+          const href = childLink.attr('href') || '';
+          const timeStr = fixAmPm(
+            $child.find('.event-collapsible-child-events-event-time .event-time').first().text().trim().replace(/\s+/g, ' ')
+          );
+          events.push({ date: eventDate, time: timeStr, title, url: href, library: 'somers', category });
+        });
+        return;
+      }
+
+      const link  = $el.find('h3 a').first();
+      const title = link.clone().find('.event-collapsible-expander').remove().end().text().trim();
+      if (!title) return; // e.g. plain "branch-closed" entries with no h3 link
+      const timeStr = fixAmPm($el.find('.event-time').first().text().trim().replace(/\s+/g, ' '));
+      const href = link.attr('href') || '';
+
       events.push({ date: eventDate, time: timeStr, title, url: href, library: 'somers', category });
     });
     await sleep(400);
@@ -1880,57 +1907,58 @@ async function scrapeSomers() {
   return events;
 }
 
-// --- Purchase Free Library (Squarespace calendar block). ?format=json on
-// the page returns its own data, including an "upcoming" list — this is
-// NOT truncated: checked directly against the real rendered page, which
-// lists every event (past and future, unpaginated, ~36 total currently)
-// and confirmed "upcoming" already matches every future one exactly. This
-// small library just doesn't enter events more than ~2 weeks out at a
-// time, so a single fetch (no pagination needed) is already complete; it
-// naturally picks up more once the library adds them. No structured
-// category/tag data on any event (confirmed by inspection), so category
-// is inferred from title/description keywords like several other scrapers.
+// --- Purchase Free Library (Squarespace calendar block). The ?format=json
+// "upcoming" field looked promising but filters by "starting from right
+// now," not "starting from today" — same trap already found on a totally
+// different platform (Pound Ridge/librarycalendar.com): an event earlier
+// today silently disappears from it for the rest of the day (confirmed
+// Dec 2026: a same-day "Knitting Circle" the user saw live on the site
+// was completely absent from "upcoming" by evening). The plain rendered
+// page doesn't have this problem — it lists every event, past and future,
+// unpaginated — so date filtering is done here ourselves instead of
+// trusting Squarespace's own "upcoming" logic. No structured category/tag
+// data on any event (confirmed by inspection), so category is inferred
+// from title/description keywords like several other scrapers.
 async function scrapePurchase() {
   const cutoff = today();
   const events = [];
   const seen   = new Set();
 
-  const fmtTime = d => d.toLocaleTimeString('en-US', {
-    hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'America/New_York',
-  }).toLowerCase().replace(/\s+/g, '');
+  const html = await fetchHtml('https://www.purchasefreelibrary.org/calendar');
+  if (!html) return events;
+  const $ = cheerio.load(html);
 
-  const html = await fetchHtml('https://www.purchasefreelibrary.org/calendar?format=json');
-  if (html) {
-    let j;
-    try { j = JSON.parse(html); } catch (_) { j = null; }
-    const upcoming = j?.upcoming || [];
+  $('.eventlist-event').each((_, el) => {
+    const $el   = $(el);
+    const link  = $el.find('.eventlist-title-link').first();
+    const title = link.text().trim();
+    if (!title) return;
 
-    for (const e of upcoming) {
-      if (!e.startDate) continue;
-      const start = new Date(e.startDate);
-      if (isNaN(start.getTime())) continue;
-      const eventDate = new Date(start.getFullYear(), start.getMonth(), start.getDate());
-      if (eventDate < cutoff) continue;
+    const dateAttr = $el.find('time.event-date').first().attr('datetime');
+    if (!dateAttr) return;
+    const [y, m, d] = dateAttr.split('-').map(Number);
+    const eventDate = new Date(y, m - 1, d);
+    if (eventDate < cutoff) return;
 
-      const title = (e.title || '').trim();
-      if (!title) continue;
-      const key = `${title}|${dateKey(eventDate)}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
+    const key = `${title}|${dateKey(eventDate)}`;
+    if (seen.has(key)) return;
+    seen.add(key);
 
-      const end = e.endDate ? new Date(e.endDate) : null;
-      const timeStr = end ? `${fmtTime(start)} – ${fmtTime(end)}` : fmtTime(start);
+    const startText = $el.find('.event-time-localized-start').first().text().trim();
+    const endText   = $el.find('.event-time-localized-end').first().text().trim();
+    const timeStr   = endText ? `${startText} – ${endText}` : startText;
 
-      const t = title.toLowerCase();
-      let category = 'adult';
-      if (/child|kid|toddler|baby|preschool|storytime|story\s*time|teen|tween|youth|family|families/.test(t)) category = 'kids';
-      const bodyText = e.body ? cheerio.load(e.body).text() : '';
-      category = widenIfAllAges(category, bodyText);
+    const href     = link.attr('href') || '';
+    const eventUrl = href.startsWith('http') ? href : `https://www.purchasefreelibrary.org${href}`;
 
-      const eventUrl = e.fullUrl ? `https://www.purchasefreelibrary.org${e.fullUrl}` : '';
-      events.push({ date: eventDate, time: timeStr, title, url: eventUrl, library: 'purchase', category });
-    }
-  }
+    const t = title.toLowerCase();
+    let category = 'adult';
+    if (/child|kid|toddler|baby|preschool|storytime|story\s*time|teen|tween|youth|family|families/.test(t)) category = 'kids';
+    category = widenIfAllAges(category, $el.find('.eventlist-description').first().text());
+
+    events.push({ date: eventDate, time: timeStr, title, url: eventUrl, library: 'purchase', category });
+  });
+
   return events;
 }
 
