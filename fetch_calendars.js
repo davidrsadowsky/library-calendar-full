@@ -2502,15 +2502,24 @@ const originalPreselect = ${preselect ? JSON.stringify(preselect) : 'null'};
 // runs land hours late and vary day to day), so a label baked in server-side
 // would stay stuck on whatever day the last run happened. Computing it fresh
 // here means it's always correct for whoever's actually viewing the page.
+// Also prunes any day-section dated before today — even on a perfectly
+// successful run, the page generated at ~2:37am stays unchanged until the
+// NEXT run at ~2:37am, so there's an unavoidable multi-hour window every
+// night (midnight to ~2:37am) where the real calendar day has already
+// advanced but the static page hasn't regenerated yet. Removed outright
+// (not just hidden) so it can't reappear if a category filter's own
+// show/hide logic (updateDays(), below) later re-evaluates this section
+// for an unrelated reason.
 function labelTodayTomorrow() {
   const fmt = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' });
   const now = new Date();
   const todayKey = fmt.format(now);
   const tomorrowKey = fmt.format(new Date(now.getTime() + 24 * 60 * 60 * 1000));
   document.querySelectorAll('.day').forEach(day => {
+    const d = day.dataset.date;
+    if (d < todayKey) { day.remove(); return; }
     const hdr = day.querySelector('.day-hdr');
     if (!hdr) return;
-    const d = day.dataset.date;
     const prefix = d === todayKey ? 'Today — ' : d === tomorrowKey ? 'Tomorrow — ' : '';
     hdr.textContent = prefix + hdr.textContent.replace(/^(Today|Tomorrow) — /, '');
   });
