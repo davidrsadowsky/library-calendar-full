@@ -27,7 +27,7 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment.outputs.page_url || steps.deployment_retry.outputs.page_url }}
 
     steps:
       - uses: actions/checkout@v4
@@ -74,6 +74,23 @@ jobs:
         with:
           path: 'dist'
 
-      - name: Deploy to GitHub Pages
+      # GitHub's artifact metadata can briefly lag behind the actual upload
+      # finishing (confirmed Dec 2026, recurring: "Found 0 artifact(s)"
+      # despite the upload step reporting success a moment earlier — these
+      # two steps run only seconds apart). Retrying with a short delay is
+      # the standard workaround; no third-party action needed, since
+      # deploy-pages is a JS action, not a shell command something like
+      # nick-fields/retry could wrap directly.
+      - name: Deploy to GitHub Pages (attempt 1)
         id: deployment
+        uses: actions/deploy-pages@v4
+        continue-on-error: true
+
+      - name: Wait before retry
+        if: steps.deployment.outcome == 'failure'
+        run: sleep 20
+
+      - name: Deploy to GitHub Pages (attempt 2)
+        id: deployment_retry
+        if: steps.deployment.outcome == 'failure'
         uses: actions/deploy-pages@v4
