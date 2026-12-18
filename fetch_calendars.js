@@ -1565,7 +1565,15 @@ async function scrapeHarrisonWest() {
   // alert threshold), not a single read.
   const html = await fetchHtml('https://www.harrisonpl.org/events/west-harrison');
   if (html && !/west harrison branch is[\s\S]{0,40}closed/i.test(html)) {
+    // Log what was actually fetched this one time it happened (Dec 2026)
+    // we had no evidence afterward — re-checking later just found the
+    // notice correctly there again, which proves nothing about what the
+    // ORIGINAL failed fetch actually contained. Capturing a snippet here
+    // means next time, the run's own log has the real evidence instead of
+    // relying on a later re-check that may not reproduce the same state.
     console.log('\n[alert] West Harrison closure notice not found on their page this run — may have reopened, or may just be a bad read. Not acting on it automatically.');
+    console.log(`    html length: ${html.length}`);
+    console.log(`    snippet: ${html.slice(0, 500).replace(/\s+/g, ' ')}`);
     await sendEmail(
       'Westchester Library Events: West Harrison closure notice not found this run',
       `Harrison's own West Harrison page (https://www.harrisonpl.org/events/west-harrison) didn't show the ` +
