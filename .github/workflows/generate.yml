@@ -23,12 +23,18 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
-  generate-and-deploy:
+  # Split into build + deploy jobs on purpose — this is the actual
+  # GitHub-recommended structure (what their own official Pages starter
+  # workflows use); the single-job "static" starter is the one exception
+  # that's documented to hit exactly the race we kept seeing ("No artifacts
+  # named github-pages were found" despite the upload succeeding moments
+  # earlier — a known upstream issue in actions/deploy-pages, not something
+  # wrong in this workflow). A separate job transition takes meaningfully
+  # longer than two steps in the same job, which is what actually gives the
+  # artifact metadata time to settle — a sleep-and-retry was papering over
+  # the real fix, not implementing it.
+  build:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url || steps.deployment_retry.outputs.page_url }}
-
     steps:
       - uses: actions/checkout@v4
 
@@ -74,23 +80,13 @@ jobs:
         with:
           path: 'dist'
 
-      # GitHub's artifact metadata can briefly lag behind the actual upload
-      # finishing (confirmed Dec 2026, recurring: "Found 0 artifact(s)"
-      # despite the upload step reporting success a moment earlier — these
-      # two steps run only seconds apart). Retrying with a short delay is
-      # the standard workaround; no third-party action needed, since
-      # deploy-pages is a JS action, not a shell command something like
-      # nick-fields/retry could wrap directly.
-      - name: Deploy to GitHub Pages (attempt 1)
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
-        continue-on-error: true
-
-      - name: Wait before retry
-        if: steps.deployment.outcome == 'failure'
-        run: sleep 20
-
-      - name: Deploy to GitHub Pages (attempt 2)
-        id: deployment_retry
-        if: steps.deployment.outcome == 'failure'
         uses: actions/deploy-pages@v4
