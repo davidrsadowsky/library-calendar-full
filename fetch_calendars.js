@@ -2478,6 +2478,10 @@ ${GA_MEASUREMENT_ID !== 'G-XXXXXXXXXX' ? `<script async src="https://www.googlet
     <input type="date" id="date-jump" class="jump-input" aria-label="Jump to date">
     <button id="date-clear" class="ctrl-btn" style="display:none">✕ All dates</button>
   </div>
+  <div class="filter-row">
+    <span class="filter-label">Search (optional):</span>
+    <input type="search" id="event-search" class="jump-input" aria-label="Search events by keyword">
+  </div>
   <div class="legend" id="lib-legend">${legend}</div>
 </header>
 <main>
@@ -2542,16 +2546,67 @@ function updateSubtitleVisibility() {
   subtitle.classList.toggle('hidden', !matches);
 }
 
+let searchTerm = '';
+
+// Plain-JS edit distance — how many single-character changes turn one word
+// into another. No library needed for this; the whole function is ~15 lines.
+function levenshtein(a, b) {
+  if (a.length === 0) return b.length;
+  if (b.length === 0) return a.length;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const curr = [i];
+    for (let j = 1; j <= b.length; j++) {
+      curr[j] = a[i - 1] === b[j - 1]
+        ? prev[j - 1]
+        : 1 + Math.min(prev[j - 1], prev[j], curr[j - 1]);
+    }
+    prev = curr;
+  }
+  return prev[b.length];
+}
+
+// Tolerates genuine misspellings (a dropped/extra/wrong letter), not just
+// partial typing — "chss" should still find "Chess Club". Checked word by
+// word against the title: every word in the search term needs a match
+// somewhere in the title, either as a substring (handles partial typing,
+// the common case, cheaply) or within a small edit-distance (handles real
+// typos; the allowed distance scales with word length so short words don't
+// match too loosely).
+function fuzzyMatch(title, term) {
+  if (!term) return true;
+  if (title.includes(term)) return true;
+  // Same event, different libraries spell it differently — "Mah Jongg" vs
+  // "Mahjong" vs "MahJongg" — so also compare with spaces stripped from
+  // both sides before giving up, catching a one-word search against a
+  // title that happens to write it as two words (or vice versa).
+  if (title.replace(/\s+/g, '').includes(term.replace(/\s+/g, ''))) return true;
+  const titleWords  = title.split(/\s+/).filter(Boolean);
+  const searchWords = term.split(/\s+/).filter(Boolean);
+  return searchWords.every(sw => titleWords.some(tw => {
+    if (tw.includes(sw)) return true;
+    const maxDist = sw.length <= 5 ? 1 : 2;
+    return levenshtein(sw, tw) <= maxDist;
+  }));
+}
+
 function applyFilters() {
   document.querySelectorAll('.event').forEach(ev => {
     const libOff = document.querySelector('.filter-btn[data-lib="' + ev.dataset.lib + '"]')?.classList.contains('off');
     const cat    = ev.dataset.cat;
     const catOk  = catMode === 'all' || cat === catMode || cat === 'both';
-    ev.classList.toggle('hidden', libOff || !catOk);
+    const title  = ev.querySelector('.ev-title')?.textContent.toLowerCase() || '';
+    const searchOk = fuzzyMatch(title, searchTerm);
+    ev.classList.toggle('hidden', libOff || !catOk || !searchOk);
   });
   updateDays();
   updateSubtitleVisibility();
 }
+
+document.getElementById('event-search').addEventListener('input', function() {
+  searchTerm = this.value.trim().toLowerCase();
+  applyFilters();
+});
 
 filterBtns.forEach(btn => {
   btn.addEventListener('click', () => {
