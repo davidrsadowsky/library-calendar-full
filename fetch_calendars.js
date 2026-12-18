@@ -2437,6 +2437,8 @@ a.ev-title:hover { text-decoration: underline; }
   background: none;
   cursor: pointer;
   outline: none;
+  width: 150px;
+  box-sizing: border-box;
 }
 .jump-input:focus { border-color: #3a86ff; }
 .event.hidden { display: none; }
