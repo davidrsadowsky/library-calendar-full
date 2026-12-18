@@ -1552,22 +1552,32 @@ async function scrapeHarrisonHalperin() { return scrapeHarrisonBranch('DOWNTOWN 
 // tag is trustworthy now. Also emails a heads-up on that transition so a
 // human double-checks rather than silently trusting it forever unverified.
 async function scrapeHarrisonWest() {
+  // REVERTED (Dec 2026) — this used to auto-attempt a re-scrape the moment
+  // the closure notice looked gone, trusting a single fetch. That single
+  // fetch can be wrong (confirmed: a later direct re-check of the exact
+  // same page found the notice correctly still there — the live site had
+  // briefly shown 38 bogus "West Harrison" events, actually Halperin's,
+  // from one transient bad read). One glimpse is not enough evidence to
+  // put unverified data on the live site. Now always returns nothing;
+  // the closure check only ever sends a heads-up email, never acts on
+  // its own. Do not re-add auto-scraping here without first requiring
+  // several CONSECUTIVE confirmations (same pattern as the silent-library
+  // alert threshold), not a single read.
   const html = await fetchHtml('https://www.harrisonpl.org/events/west-harrison');
-  if (!html) return []; // couldn't check this run — safest to show nothing, not guess
-  const stillClosed = /west harrison branch is[\s\S]{0,40}closed/i.test(html);
-  if (stillClosed) return [];
-
-  console.log('\n[alert] West Harrison closure notice no longer found on their page — may have reopened. Attempting to scrape it now.');
-  await sendEmail(
-    'Westchester Library Events: West Harrison branch may have reopened',
-    `The closure notice on Harrison's own West Harrison page (https://www.harrisonpl.org/events/west-harrison) ` +
-    `no longer appears to be there, so tonight's run just attempted to scrape it again (branch-filtered by the ` +
-    `"WEST HARRISON" LibCal category tag, same mechanism as Halperin). Check https://westchesterlibraryevents.com ` +
-    `and the library's own site to confirm whatever shows up is actually correct — this tag was stale and wrong ` +
-    `while the branch was closed, so don't assume it's automatically trustworthy just because it found something.`,
-    'West Harrison possible reopening notice'
-  );
-  return scrapeHarrisonBranch('WEST HARRISON', 'harrison_west');
+  if (html && !/west harrison branch is[\s\S]{0,40}closed/i.test(html)) {
+    console.log('\n[alert] West Harrison closure notice not found on their page this run — may have reopened, or may just be a bad read. Not acting on it automatically.');
+    await sendEmail(
+      'Westchester Library Events: West Harrison closure notice not found this run',
+      `Harrison's own West Harrison page (https://www.harrisonpl.org/events/west-harrison) didn't show the ` +
+      `closure notice on this run's fetch. This could mean the branch reopened — or could just be a bad/partial ` +
+      `read (confirmed to happen at least once: a direct re-check of the same page right after found the notice ` +
+      `correctly still there). No scraping was attempted either way. If you've independently confirmed the branch ` +
+      `is actually open again, ask for this to be manually re-verified and re-enabled — don't treat this email ` +
+      `alone as confirmation.`,
+      'West Harrison closure notice not found (no action taken)'
+    );
+  }
+  return [];
 }
 
 
